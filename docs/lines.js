@@ -135,6 +135,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       <a class="scroll-link" href="poems/poem_si.html">Сидел в тайге мужик</a>
       <a class="scroll-link" href="poems/poem_sm.html">Смеркается Испания у ног</a>
       <a class="scroll-link" href="poems/poem_sn.html">Снова дождь</a>
+      <a class="scroll-link" href="poems/poem_so.html">София. Варна. Пловдив.</a>
       <a class="scroll-link" href="poems/poem_sp.html">Спят усталые солдаты</a>
       <a class="scroll-link" href="poems/poem_st1.html">Старик и море - 1</a>
       <a class="scroll-link" href="poems/poem_st2.html">Старик и море - 2</a>
