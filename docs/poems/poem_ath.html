@@ -805,7 +805,7 @@ if (backBtn) {
 </script>
 
 <script>
-// 🔄 назад — логика кнопки:	
+// 🛅 панель админа:	
   const editLink = document.getElementById("edit-poem");
   const adminUrl = new URL(editLink.href);
   const siteRoot = new URL(".", adminUrl).pathname;
@@ -814,7 +814,6 @@ if (backBtn) {
   adminUrl.searchParams.set("file", "docs/" + poemPath);
   editLink.href = adminUrl.href;
 </script>
-	
 	
 
 <!-- FULL Screen mode -->
