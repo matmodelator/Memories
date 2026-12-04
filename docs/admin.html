@@ -172,10 +172,9 @@
       return literal.slice(1, -1).replace(/\r\n?/g, "\n");
     }
 
-    function literalFor(value) {
-      // Даже текст с </script> останется строкой внутри исходного HTML.
-      return JSON.stringify(value).replaceAll("<", "\\u003c");
-    }
+   function literalFor(value) {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
 
     function renderSource(source, parsed, changes) {
       const edits = [];
