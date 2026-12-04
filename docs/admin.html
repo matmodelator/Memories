@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+  <title>Редактор Memories</title>
+  <style>
+    body { max-width: 58rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+    label { display: block; margin: 1rem 0; }
+    input, select, textarea, button { font: inherit; }
+    input, select, textarea { display: block; width: 100%; box-sizing: border-box; padding: .45rem; }
+    textarea { min-height: 18rem; resize: vertical; }
+    button { padding: .4rem .8rem; }
+  </style>
+</head>
+<body>
+  <h1>Редактор Memories</h1>
+
+  <form id="login">
+    <label>Токен GitHub
+      <input id="token" type="password" required autocomplete="off" spellcheck="false">
+    </label>
+    <button>Войти</button>
+  </form>
+
+  <section id="workspace" hidden>
+    <button id="logout" type="button">Выйти</button>
+    <label>Стихотворение
+      <select id="poems"></select>
+    </label>
+
+    <form id="editor" hidden>
+      <label>Название <input id="title"></label>
+      <label>Дата или год <input id="date" placeholder="2025 или 2025-10-01"></label>
+      <label>Теги через запятую <input id="tags"></label>
+      <label>Текст <textarea id="text" rows="18"></textarea></label>
+      <button id="save">Сохранить в GitHub</button>
+    </form>
+  </section>
+
+  <p id="status" role="status"></p>
+
+  <script>
+    "use strict";
+
+    const repository = "/repos/matmodelator/Memories";
+    const apiBase = "https://api.github.com";
+    // Если GitHub Pages публикуется из другой ветки, укажите её здесь.
+    const pagesBranch = "";
+    const sessionKey = "memories.admin.token";
+    const requestedFile = new URLSearchParams(location.search).get("file");
+    const $ = id => document.getElementById(id);
+    const fieldNames = ["title", "date", "tags", "text"];
+
+    let token = "";
+    let branch = "";
+    let current = null;
+    let busy = false;
+
+    function setStatus(message) {
+      $("status").textContent = message;
+    }
+
+    function setBusy(value) {
+      busy = value;
+      document.querySelectorAll("button, input, select, textarea")
+        .forEach(control => { control.disabled = value; });
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(apiBase + path, {
+        ...options,
+        cache: "no-store",
+        redirect: "error",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+          ...(options.body ? { "Content-Type": "application/json" } : {})
+        }
+      });
+
+      if (!response.ok) {
+        const error = new Error(`GitHub вернул HTTP ${response.status}.`);
+        error.status = response.status;
+        throw error;
+      }
+
+      return response.json();
+    }
+
+    function contentsPath(path) {
+      return `${repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
+    }
+
+    async function readFile(path) {
+      const file = await api(`${contentsPath(path)}?ref=${encodeURIComponent(branch)}`);
+      if (file.type !== "file" || file.encoding !== "base64") {
+        throw new Error("GitHub не вернул содержимое HTML-файла.");
+      }
+      const bytes = Uint8Array.from(atob(file.content), char => char.charCodeAt(0));
+      return {
+        sha: file.sha,
+        source: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+      };
+    }
+
+    function toBase64(source) {
+      const bytes = new TextEncoder().encode(source);
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return btoa(binary);
+    }
+
+    // Работаем с текстом HTML. Скрипты стихотворения не выполняются.
+    function parsePoem(source) {
+      const starts = [...source.matchAll(/\bwindow\.poem\s*=\s*\{/g)];
+      if (starts.length !== 1) {
+        throw new Error("В файле должен быть один блок window.poem.");
+      }
+
+      const start = starts[0].index + starts[0][0].length;
+      let result;
+      const fields = new Map();
+      let offset = start;
+
+      // Значения показанного формата: строки, шаблонные строки и массивы строк JSON.
+      const property = /[ \t\r\n]*([A-Za-z_$][\w$]*)[ \t]*:[ \t]*("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\[(?:\s|,|"(?:\\[\s\S]|[^"\\])*")*\])[ \t\r\n]*(,|(?=\}))/y;
+      const end = /[ \t\r\n]*\}[ \t]*;/y;
+
+      while (true) {
+        end.lastIndex = offset;
+        if (end.test(source)) break;
+
+        property.lastIndex = offset;
+        result = property.exec(source);
+        if (!result || fields.has(result[1])) {
+          throw new Error("Формат window.poem отличается от поддерживаемого.");
+        }
+
+        const literal = result[2];
+        const from = result.index + result[0].indexOf(":", result[0].indexOf(result[1])) + 1;
+        const valueStart = from + source.slice(from).match(/^[ \t]*/)[0].length;
+        fields.set(result[1], { literal, from: valueStart, to: valueStart + literal.length });
+        offset = property.lastIndex;
+      }
+
+      if (!fields.has("text") || !fields.has("title")) {
+        throw new Error("В window.poem отсутствует text или title.");
+      }
+
+      return { start, fields };
+    }
+
+    function readValue(field, fallback = "") {
+      if (!field) return fallback;
+      const literal = field.literal;
+      if (literal[0] === '"' || literal[0] === "[") return JSON.parse(literal);
+
+      if (literal[0] === "'" || literal.includes("${")) {
+        throw new Error("Поле содержит строку в неподдерживаемом формате.");
+      }
+
+      // Обычный многострочный текст из существующих страниц.
+      if (literal.includes("\\")) {
+        throw new Error("В строке есть JS-экранирование. Этот файл требует ручной проверки.");
+      }
+      return literal.slice(1, -1).replace(/\r\n?/g, "\n");
+    }
+
+    function literalFor(value) {
+      // Даже текст с </script> останется строкой внутри исходного HTML.
+      return JSON.stringify(value).replaceAll("<", "\\u003c");
+    }
+
+    function renderSource(source, parsed, changes) {
+      const edits = [];
+      const newFields = [];
+      const newline = source.includes("\r\n") ? "\r\n" : "\n";
+
+      for (const [name, value] of Object.entries(changes)) {
+        const field = parsed.fields.get(name);
+        const literal = literalFor(value);
+
+        if (field) {
+          edits.push({ from: field.from, to: field.to, value: literal });
+        } else {
+          newFields.push(`${newline}    ${name}: ${literal},`);
+        }
+      }
+
+      if (newFields.length) {
+        edits.push({ from: parsed.start, to: parsed.start, value: newFields.join("") });
+      }
+
+      edits.sort((a, b) => b.from - a.from);
+      for (const edit of edits) {
+        source = source.slice(0, edit.from) + edit.value + source.slice(edit.to);
+      }
+
+      return source;
+    }
+
+    async function listPoems() {
+      const { source } = await readFile("docs/poems.html");
+      const catalog = new DOMParser().parseFromString(source, "text/html");
+      const base = new URL("https://matmodelator.github.io/Memories/poems.html");
+      const paths = new Map();
+
+      // Ссылки меню ведут на страницы в корне. Здесь нужны HTML в подпапках.
+      for (const link of catalog.querySelectorAll("a[href]")) {
+        let url;
+        try {
+          url = new URL(link.getAttribute("href"), base);
+        } catch {
+          continue;
+        }
+
+        if (url.origin !== base.origin ||
+            !/^\/Memories\/[^/]+\/.+\.html$/i.test(url.pathname)) continue;
+
+        const path = "docs/" + decodeURIComponent(url.pathname.slice("/Memories/".length));
+        if (!paths.has(path)) paths.set(path, link.textContent.trim() || path);
+      }
+
+      if (!paths.size) throw new Error("В docs/poems.html не найдены ссылки на HTML стихотворений.");
+
+      const select = $("poems");
+      select.replaceChildren(new Option("Выберите стихотворение", ""));
+      for (const [path, label] of paths) select.add(new Option(label, path));
+
+      if (paths.has(requestedFile)) {
+        select.value = requestedFile;
+        await openPoem(requestedFile);
+      } else if (requestedFile) {
+        setStatus("Запрошенного файла нет в каталоге. Выберите стихотворение из списка.");
+      }
+    }
+
+    function formValues() {
+      return Object.fromEntries(fieldNames.map(name => [name, $(name).value]));
+    }
+
+    function hasChanges() {
+      const values = formValues();
+      return current && fieldNames.some(name => values[name] !== current.values[name]);
+    }
+
+    async function openPoem(path) {
+      current = null;
+      $("editor").hidden = true;
+      if (!path) return;
+
+      const file = await readFile(path);
+      const parsed = parsePoem(file.source);
+      const get = (name, fallback) => readValue(parsed.fields.get(name), fallback);
+      const tags = get("tags");
+      const values = {
+        title: get("title"),
+        date: get("date") || get("year"),
+        tags: Array.isArray(tags) ? tags.join(", ") : tags,
+        text: get("text").replace(/\r\n?/g, "\n")
+      };
+
+      for (const name of fieldNames) $(name).value = values[name];
+      current = { path, ...file, parsed, values };
+      $("editor").hidden = false;
+    }
+
+    function signOut() {
+      sessionStorage.removeItem(sessionKey);
+      token = "";
+      branch = "";
+      current = null;
+      $("workspace").hidden = true;
+      $("editor").hidden = true;
+      $("editor").reset();
+      $("login").hidden = false;
+      $("token").value = "";
+    }
+
+    async function signIn(candidate) {
+      setBusy(true);
+      setStatus("Проверка доступа…");
+      token = candidate;
+      $("token").value = "";
+
+      try {
+        const account = await api("/user");
+        const repo = await api(repository);
+        if (repo.archived || !repo.permissions?.push) {
+          throw new Error("У аккаунта нет права записи в matmodelator/Memories.");
+        }
+
+        branch = pagesBranch || repo.default_branch;
+        sessionStorage.setItem(sessionKey, token);
+        $("login").hidden = true;
+        $("workspace").hidden = false;
+        setStatus(`Вход выполнен как ${account.login}. Ветка ${branch}.`);
+        await listPoems();
+      } catch (error) {
+        signOut();
+        setStatus(error.status === 401 ? "GitHub отклонил токен." : error.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    $("login").addEventListener("submit", event => {
+      event.preventDefault();
+      const candidate = $("token").value.trim();
+      if (!busy && candidate) signIn(candidate);
+    });
+
+    $("logout").addEventListener("click", () => {
+      if (hasChanges() && !confirm("Выйти и отбросить несохранённые правки?")) return;
+      signOut();
+      setStatus("Вы вышли.");
+    });
+
+    $("poems").addEventListener("change", async () => {
+      if (hasChanges() && !confirm("Открыть другой стих и отбросить несохранённые правки?")) {
+        $("poems").value = current.path;
+        return;
+      }
+
+      setBusy(true);
+      setStatus("");
+      try {
+        await openPoem($("poems").value);
+      } catch (error) {
+        setStatus(error.message);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    $("editor").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy || !current) return;
+
+      const values = formValues();
+      const changes = {};
+
+      for (const name of ["title", "text"]) {
+        if (values[name] !== current.values[name]) changes[name] = values[name];
+      }
+
+      if (values.date !== current.values.date) {
+        const date = values.date.trim();
+        if (date && !/^\d{4}(?:-\d{2}-\d{2})?$/.test(date)) {
+          setStatus("Укажите год или дату в формате ГГГГ-ММ-ДД.");
+          return;
+        }
+        changes.date = date;
+        changes.year = date.slice(0, 4);
+        values.date = date;
+      }
+
+      if (values.tags !== current.values.tags) {
+        const tags = values.tags.split(",").map(tag => tag.trim()).filter(Boolean);
+        changes.tags = current.parsed.fields.get("tags")?.literal.startsWith('"')
+          ? tags.join(", ")
+          : tags;
+        values.tags = tags.join(", ");
+      }
+
+      if (!Object.keys(changes).length) {
+        setStatus("Изменений нет.");
+        return;
+      }
+
+      setBusy(true);
+      setStatus("Сохранение…");
+
+      try {
+        const source = renderSource(current.source, current.parsed, changes);
+        const parsed = parsePoem(source);
+        const result = await api(contentsPath(current.path), {
+          method: "PUT",
+          body: JSON.stringify({
+            branch,
+            sha: current.sha,
+            message: `Обновить стихотворение ${current.path.split("/").pop()}`,
+            content: toBase64(source)
+          })
+        });
+
+        current = { ...current, source, parsed, sha: result.content.sha, values };
+        for (const name of fieldNames) $(name).value = values[name];
+        setStatus(`Сохранено в GitHub. Коммит ${result.commit.sha.slice(0, 7)}.`);
+      } catch (error) {
+        if (error.status === 409) {
+          setStatus("Файл изменился в GitHub. Скопируйте свои правки и заново откройте стих.");
+        } else if (error.status === 403 || error.status === 404) {
+          setStatus("GitHub отклонил запись. Проверьте Contents: Read and write и правила ветки.");
+        } else {
+          setStatus(error.message);
+        }
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    window.addEventListener("beforeunload", event => {
+      if (hasChanges()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+
+    const savedToken = sessionStorage.getItem(sessionKey);
+    if (savedToken) signIn(savedToken);
+  </script>
+</body>
+</html>
