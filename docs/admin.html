@@ -156,25 +156,44 @@
       return { start, fields };
     }
 
-    function readValue(field, fallback = "") {
+        function readValue(field, fallback = "") {
       if (!field) return fallback;
-      const literal = field.literal;
-      if (literal[0] === '"' || literal[0] === "[") return JSON.parse(literal);
 
-      if (literal[0] === "'" || literal.includes("${")) {
+      const literal = field.literal;
+      if (literal[0] === '"' || literal[0] === "[") {
+        return JSON.parse(literal);
+      }
+      if (literal[0] !== "`") {
         throw new Error("Поле содержит строку в неподдерживаемом формате.");
       }
 
-      // Обычный многострочный текст из существующих страниц.
-      if (literal.includes("\\")) {
-        throw new Error("В строке есть JS-экранирование. Этот файл требует ручной проверки.");
-      }
-      return literal.slice(1, -1).replace(/\r\n?/g, "\n");
+      return literal.slice(1, -1)
+        .replace(/\r\n?/g, "\n")
+        .replace(/\\u003c|\\[\s\S]|\$\{|\\/g, sequence => {
+          if (sequence === "\\u003c") return "<";
+          if (sequence === "\\\\" || sequence === "\\`" || sequence === "\\$") {
+            return sequence[1];
+          }
+          throw new Error("Поле содержит неподдерживаемое JS-экранирование.");
+        });
     }
 
-   function literalFor(value) {
-  return JSON.stringify(value).replaceAll("<", "\\u003c");
-}
+    function literalFor(value, field, name) {
+      if (name === "text" && field?.literal.startsWith("`")) {
+        const newline = field.literal.includes("\r\n") ? "\r\n" : "\n";
+        const text = value
+          .replace(/\r\n?/g, "\n")
+          .replace(/\\/g, "\\\\")
+          .replace(/`/g, "\\`")
+          .replace(/\$\{/g, "\\${")
+          .replace(/</g, "\\u003c")
+          .replace(/\n/g, newline);
+
+        return "`" + text + "`";
+      }
+
+      return JSON.stringify(value).replaceAll("<", "\\u003c");
+    }
 
     function renderSource(source, parsed, changes) {
       const edits = [];
@@ -183,7 +202,7 @@
 
       for (const [name, value] of Object.entries(changes)) {
         const field = parsed.fields.get(name);
-        const literal = literalFor(value);
+        const literal = literalFor(value, field, name);
 
         if (field) {
           edits.push({ from: field.from, to: field.to, value: literal });
@@ -193,7 +212,11 @@
       }
 
       if (newFields.length) {
-        edits.push({ from: parsed.start, to: parsed.start, value: newFields.join("") });
+        edits.push({
+          from: parsed.start,
+          to: parsed.start,
+          value: newFields.join("")
+        });
       }
 
       edits.sort((a, b) => b.from - a.from);
@@ -203,6 +226,7 @@
 
       return source;
     }
+
 
     async function listPoems() {
       const { source } = await readFile("docs/poems.html");
