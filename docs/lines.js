@@ -55,8 +55,8 @@ document.addEventListener("DOMContentLoaded", async function () {
       <a class="scroll-link" href="poems/poem_50.html">50 лет и один вечер</a>
       <a class="scroll-link" href="poems/poem_al.html">Алаверда</a>
       <a class="scroll-link" href="poems/poem_ath.html">Автаркия</a>
-      <a class="scroll-link" href="poems/poem_ba1.html">Барахас. Дождь. Кончается февраль.</a>
-      <a class="scroll-link" href="poems/poem_ba2.html">Барахтаюсь в Барахасе как сом</a>
+      <a class="scroll-link" href="poems/poem_ba1.html">Барахас. Arrival</a>
+      <a class="scroll-link" href="poems/poem_ba2.html">Барахас. Departure</a> 
       <a class="scroll-link" href="poems/poem_ber.html">Берёзка</a>
       <a class="scroll-link" href="poems/poem_bes.html">Besame mucho</a>
       <a class="scroll-link" href="poems/poem_bvek.html">Век одиночества</a>
