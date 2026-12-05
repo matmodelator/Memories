@@ -570,6 +570,70 @@ document.addEventListener("DOMContentLoaded", function () {
 <!-- ПАРОЛЬ  -->
 <body data-password="пароль">
 <script src="../password-gate.js"></script> 
+
+<!-- Транспорт скрытых файлов -->
+<script>
+document.addEventListener("DOMContentLoaded", async function () {
+  const access = document.body.dataset.access;
+  if (!["hidden", "privat", "secret"].includes(access)) return;
+
+  const box = document.getElementById("password-gate-box");
+  const form = document.getElementById("password-form");
+  const menu = document.querySelector(".poem-buttons");
+  if (!box || !form || !menu) return;
+
+  const back = menu.querySelector('a[href="/Memories/poems.html"]');
+  const prev = menu.querySelector("#prev-poem");
+  const next = menu.querySelector("#next-poem");
+  if (!back || !prev || !next) return;
+
+  try {
+    const response = await fetch(back.href);
+    if (!response.ok) return;
+
+    const catalog = new DOMParser().parseFromString(
+      await response.text(),
+      "text/html"
+    );
+    const current = new URL(location.href);
+
+    const inCatalog = [...catalog.querySelectorAll("a[href]")].some(link => {
+      const url = new URL(link.getAttribute("href"), response.url);
+      return url.origin === current.origin && url.pathname === current.pathname;
+    });
+
+    if (!inCatalog || !box.isConnected) return;
+
+    const row = document.createElement("div");
+    row.className = "poem-buttons";
+    row.style.cssText =
+      "display:flex;justify-content:center;gap:12px;margin-top:16px";
+
+    for (const [original, title] of [
+      [back, "К списку стихов"],
+      [prev, "Предыдущее стихотворение"],
+      [next, "Следующее стихотворение"]
+    ]) {
+      const icon = original.cloneNode(true);
+      icon.removeAttribute("id");
+      icon.title = title;
+
+      icon.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        original.click();
+      });
+
+      row.append(icon);
+    }
+
+    form.after(row);
+  } catch (error) {
+    console.warn("Не удалось загрузить список стихов.", error);
+  }
+});
+</script>
+  
     
 </body>
 </html>
