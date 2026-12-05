@@ -38,6 +38,16 @@
       <label>Название <input id="title"></label>
       <label>Дата или год <input id="date" placeholder="2025 или 2025-10-01"></label>
       <label>Теги через запятую <input id="tags"></label>
+
+      <label>Доступ
+        <select id="access">
+          <option value="">Обычный</option>
+          <option value="hidden">hidden</option>
+          <option value="privat">privat</option>
+          <option value="secret">secret</option>
+        </select>
+      </label>
+
       <label>Текст <textarea id="text" rows="18"></textarea></label>
       <label>Место изменения <input id="edit-place" maxlength="100"></label>
       <label>Устройство <input id="edit-device" maxlength="100"></label>
@@ -230,6 +240,37 @@
       return source;
     }
 
+    function findBody(source) {
+      const markup = /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>|(?<body><body\b(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
+
+      for (const match of source.matchAll(markup)) {
+        if (match.groups.body) return match;
+      }
+
+      throw new Error("В файле не найден тег body.");
+    }
+
+    function accessAttribute(body) {
+      const attribute = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+      for (const match of body.matchAll(attribute)) {
+        if (match[1].toLowerCase() === "data-access") return match;
+      }
+    }
+
+    function readAccess(source) {
+      const attr = accessAttribute(findBody(source)[0]);
+      return attr?.[2] ?? attr?.[3] ?? attr?.[4] ?? "";
+    }
+
+    function writeAccess(source, value) {
+      const body = findBody(source);
+      const attr = accessAttribute(body[0]);
+      const replacement = value ? ' data-access="' + value + '"' : "";
+      const from = body.index + (attr?.index ?? body[0].length - 1);
+      return source.slice(0, from) + replacement + source.slice(from + (attr?.[0].length ?? 0));
+    }
+
     async function listPoems() {
       const { source } = await readFile("docs/poems.html");
       const catalog = new DOMParser().parseFromString(source, "text/html");
@@ -251,6 +292,20 @@
         if (!paths.has(path)) paths.set(path, link.textContent.trim() || path);
       }
 
+      const folders = new Set([...paths.keys()].map(path => path.slice(0, path.lastIndexOf("/"))));
+      const directories = await Promise.allSettled([...folders].map(async folder => {
+        const entries = await api(`${contentsPath(folder)}?ref=${encodeURIComponent(branch)}`);
+        for (const entry of entries) {
+          if (entry.type === "file" && /\.html$/i.test(entry.name) && !paths.has(entry.path)) {
+            paths.set(entry.path, entry.name + " (вне каталога)");
+          }
+        }
+      }));
+
+      if (directories.some(result => result.status === "rejected")) {
+        setStatus("Некоторые папки недоступны. Показаны доступные файлы и ссылки каталога.");
+      }
+
       if (!paths.size) {
         throw new Error("В docs/poems.html не найдены ссылки на HTML стихотворений.");
       }
@@ -263,7 +318,7 @@
         select.value = requestedFile;
         await openPoem(requestedFile);
       } else if (requestedFile) {
-        setStatus("Запрошенного файла нет в каталоге. Выберите стихотворение из списка.");
+        setStatus("Запрошенный файл не найден. Выберите стихотворение из списка.");
       }
     }
 
@@ -273,7 +328,8 @@
 
     function hasChanges() {
       const values = formValues();
-      return current && fieldNames.some(name => values[name] !== current.values[name]);
+      return current && ($("access").value !== current.access ||
+        fieldNames.some(name => values[name] !== current.values[name]));
     }
 
     function showLastEdit(commit) {
@@ -313,7 +369,19 @@
 
       for (const name of fieldNames) $(name).value = values[name];
 
-      current = { path, ...file, parsed, values };
+      const access = readAccess(file.source);
+      const select = $("access");
+      select.querySelector("[data-existing-access]")?.remove();
+
+      if (![...select.options].some(option => option.value === access)) {
+        const option = new Option(access, access);
+        option.dataset.existingAccess = "";
+        select.add(option);
+      }
+
+      select.value = access;
+      current = { path, ...file, parsed, values, access };
+
       $("edit-place").value = "";
       $("edit-device").value =
         navigator.userAgentData?.platform || navigator.platform || "";
@@ -328,9 +396,8 @@
 
         const placeLine = (commit?.message || "").split(/\r?\n/)
           .find(line => line.startsWith("Место: "));
-        if (placeLine) {
-          $("edit-place").value = placeLine.slice("Место: ".length);
-        }
+
+        if (placeLine) $("edit-place").value = placeLine.slice("Место: ".length);
       } catch {
         $("last-edit").textContent = "Не удалось загрузить сведения о последней правке.";
       }
@@ -357,6 +424,7 @@
       try {
         const account = await api("/user");
         const repo = await api(repository);
+
         if (repo.archived || !repo.permissions?.push) {
           throw new Error("У аккаунта нет права записи в matmodelator/Memories.");
         }
@@ -395,6 +463,7 @@
 
       setBusy(true);
       setStatus("");
+
       try {
         await openPoem($("poems").value);
       } catch (error) {
@@ -434,7 +503,10 @@
         values.tags = tags.join(", ");
       }
 
-      if (!Object.keys(changes).length) {
+      const access = $("access").value;
+      const accessChanged = access !== current.access;
+
+      if (!Object.keys(changes).length && !accessChanged) {
         setStatus("Изменений нет.");
         return;
       }
@@ -446,8 +518,10 @@
       setStatus("Сохранение…");
 
       try {
-        const source = renderSource(current.source, current.parsed, changes);
+        const edited = renderSource(current.source, current.parsed, changes);
+        const source = accessChanged ? writeAccess(edited, access) : edited;
         const parsed = parsePoem(source);
+
         const result = await api(contentsPath(current.path), {
           method: "PUT",
           body: JSON.stringify({
@@ -462,7 +536,7 @@
           })
         });
 
-        current = { ...current, source, parsed, sha: result.content.sha, values };
+        current = { ...current, source, parsed, sha: result.content.sha, values, access };
         for (const name of fieldNames) $(name).value = values[name];
         showLastEdit(result.commit);
         setStatus(`Сохранено в GitHub. Коммит ${result.commit.sha.slice(0, 7)}.`);
