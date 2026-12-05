@@ -621,7 +621,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       const icon = original.cloneNode(true);
       icon.removeAttribute("id");
       icon.title = title;
-
+      icon.style.textDecoration = "none";
       icon.addEventListener("click", function (event) {
         event.preventDefault();
         event.stopPropagation();
