@@ -577,15 +577,12 @@ document.addEventListener("DOMContentLoaded", async function () {
   const access = document.body.dataset.access;
   if (!["hidden", "privat", "secret"].includes(access)) return;
 
-  const box = document.getElementById("password-gate-box");
   const form = document.getElementById("password-form");
-  const menu = document.querySelector(".poem-buttons");
-  if (!box || !form || !menu) return;
+  const back = document.querySelector('.poem-buttons a[href="/Memories/poems.html"]');
+  const prev = document.getElementById("prev-poem");
+  const next = document.getElementById("next-poem");
 
-  const back = menu.querySelector('a[href="/Memories/poems.html"]');
-  const prev = menu.querySelector("#prev-poem");
-  const next = menu.querySelector("#next-poem");
-  if (!back || !prev || !next) return;
+  if (!form || !back || !prev || !next) return;
 
   try {
     const response = await fetch(back.href);
@@ -595,25 +592,32 @@ document.addEventListener("DOMContentLoaded", async function () {
       await response.text(),
       "text/html"
     );
-    const current = new URL(location.href);
+    const path = decodeURIComponent(location.pathname);
 
     const inCatalog = [...catalog.querySelectorAll("a[href]")].some(link => {
-      const url = new URL(link.getAttribute("href"), response.url);
-      return url.origin === current.origin && url.pathname === current.pathname;
+      try {
+        const url = new URL(link.getAttribute("href"), response.url || back.href);
+        return url.origin === location.origin &&
+          decodeURIComponent(url.pathname) === path;
+      } catch {
+        return false;
+      }
     });
 
-    if (!inCatalog || !box.isConnected) return;
+    if (!inCatalog || !form.isConnected) return;
 
     const row = document.createElement("div");
-    row.className = "poem-buttons";
+    row.className = "password-gate-navigation";
     row.style.cssText =
-      "display:flex;justify-content:center;gap:12px;margin-top:16px";
+      "display:flex;justify-content:center;align-items:center;gap:12px;margin-top:16px";
 
-    for (const [original, title] of [
+    const links = [
       [back, "К списку стихов"],
       [prev, "Предыдущее стихотворение"],
       [next, "Следующее стихотворение"]
-    ]) {
+    ];
+
+    for (const [original, title] of links) {
       const icon = original.cloneNode(true);
       icon.removeAttribute("id");
       icon.title = title;
@@ -621,7 +625,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       icon.addEventListener("click", function (event) {
         event.preventDefault();
         event.stopPropagation();
-        original.click();
+
+        if (original.getAttribute("href") !== "#") {
+          original.click();
+        }
       });
 
       row.append(icon);
