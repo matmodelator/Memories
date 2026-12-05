@@ -8,11 +8,25 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
   <title>Редактор Memories</title>
+
   <style>
-    body { max-width: 58rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+    body {
+      max-width: 58rem;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+
     label { display: block; margin: 1rem 0; }
     input, select, textarea, button { font: inherit; }
-    input, select, textarea { display: block; width: 100%; box-sizing: border-box; padding: .45rem; }
+
+    input, select, textarea {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      padding: .45rem;
+    }
+
     textarea { min-height: 18rem; resize: vertical; }
     button { padding: .4rem .8rem; }
   </style>
@@ -51,6 +65,7 @@
       <label>Текст <textarea id="text" rows="18"></textarea></label>
       <label>Место изменения <input id="edit-place" maxlength="100"></label>
       <label>Устройство <input id="edit-device" maxlength="100"></label>
+
       <p id="last-edit" role="status"></p>
       <button id="save">Сохранить в GitHub</button>
     </form>
@@ -69,6 +84,7 @@
     const requestedFile = new URLSearchParams(location.search).get("file");
     const $ = id => document.getElementById(id);
     const fieldNames = ["title", "date", "tags", "text"];
+    const passwordAccess = ["hidden", "privat", "secret"];
 
     let token = "";
     let branch = "";
@@ -108,7 +124,8 @@
     }
 
     function contentsPath(path) {
-      return `${repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
+      const encoded = path.split("/").map(encodeURIComponent).join("/");
+      return `${repository}/contents/${encoded}`;
     }
 
     async function readFile(path) {
@@ -151,14 +168,21 @@
 
         property.lastIndex = offset;
         const result = property.exec(source);
+
         if (!result || fields.has(result[1])) {
           throw new Error("Формат window.poem отличается от поддерживаемого.");
         }
 
         const literal = result[2];
-        const from = result.index + result[0].indexOf(":", result[0].indexOf(result[1])) + 1;
+        const colon = result[0].indexOf(":", result[0].indexOf(result[1]));
+        const from = result.index + colon + 1;
         const valueStart = from + source.slice(from).match(/^[ \t]*/)[0].length;
-        fields.set(result[1], { literal, from: valueStart, to: valueStart + literal.length });
+
+        fields.set(result[1], {
+          literal,
+          from: valueStart,
+          to: valueStart + literal.length
+        });
         offset = property.lastIndex;
       }
 
@@ -173,9 +197,8 @@
       if (!field) return fallback;
 
       const literal = field.literal;
-      if (literal[0] === '"' || literal[0] === "[") {
-        return JSON.parse(literal);
-      }
+      if (literal[0] === '"' || literal[0] === "[") return JSON.parse(literal);
+
       if (literal[0] !== "`") {
         throw new Error("Поле содержит строку в неподдерживаемом формате.");
       }
@@ -266,9 +289,40 @@
     function writeAccess(source, value) {
       const body = findBody(source);
       const attr = accessAttribute(body[0]);
-      const replacement = value ? ' data-access="' + value + '"' : "";
+      const replacement = value ? ` data-access="${value}"` : "";
       const from = body.index + (attr?.index ?? body[0].length - 1);
-      return source.slice(0, from) + replacement + source.slice(from + (attr?.[0].length ?? 0));
+
+      return source.slice(0, from) + replacement +
+        source.slice(from + (attr?.[0].length ?? 0));
+    }
+
+    function syncPasswordGate(source, access) {
+      const needsPassword = passwordAccess.includes(access);
+      if (access !== "" && !needsPassword) return source;
+
+      const marker = "<!-- memories-password-gate: ";
+      const markup = /<!--[\s\S]*?-->|<script\b(?:[^"'<>]|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>/gi;
+      const gateScript = /^<script\b[^>]*\bsrc\s*=\s*["'](?:[^"']*\/)?password-gate\.js["'][^>]*>\s*<\/script\s*>$/i;
+
+      for (const match of source.matchAll(markup)) {
+        const original = match[0];
+        const disabled = original.startsWith(marker);
+        const script = disabled ? original.slice(marker.length, -3).trim() : original;
+        if (!gateScript.test(script)) continue;
+
+        const replacement = needsPassword ? script : `${marker}${script} -->`;
+        return source.slice(0, match.index) + replacement +
+          source.slice(match.index + original.length);
+      }
+
+      if (!needsPassword) return source;
+
+      const body = findBody(source);
+      const at = body.index + body[0].length;
+      const newline = source.includes("\r\n") ? "\r\n" : "\n";
+      const script = '<script src="../password-gate.js"><' + '/script>';
+
+      return source.slice(0, at) + newline + script + source.slice(at);
     }
 
     async function listPoems() {
@@ -295,6 +349,7 @@
       const folders = new Set([...paths.keys()].map(path => path.slice(0, path.lastIndexOf("/"))));
       const directories = await Promise.allSettled([...folders].map(async folder => {
         const entries = await api(`${contentsPath(folder)}?ref=${encodeURIComponent(branch)}`);
+
         for (const entry of entries) {
           if (entry.type === "file" && /\.html$/i.test(entry.name) && !paths.has(entry.path)) {
             paths.set(entry.path, entry.name + " (вне каталога)");
@@ -328,6 +383,7 @@
 
     function hasChanges() {
       const values = formValues();
+
       return current && ($("access").value !== current.access ||
         fieldNames.some(name => values[name] !== current.values[name]));
     }
@@ -490,6 +546,7 @@
           setStatus("Укажите год или дату в формате ГГГГ-ММ-ДД.");
           return;
         }
+
         changes.date = date;
         changes.year = date.slice(0, 4);
         values.date = date;
@@ -504,23 +561,23 @@
       }
 
       const access = $("access").value;
-      const accessChanged = access !== current.access;
-
-      if (!Object.keys(changes).length && !accessChanged) {
-        setStatus("Изменений нет.");
-        return;
-      }
-
       const place = $("edit-place").value.trim();
       const device = $("edit-device").value.trim();
 
       setBusy(true);
-      setStatus("Сохранение…");
 
       try {
         const edited = renderSource(current.source, current.parsed, changes);
-        const source = accessChanged ? writeAccess(edited, access) : edited;
+        const withAccess = access === current.access ? edited : writeAccess(edited, access);
+        const source = syncPasswordGate(withAccess, access);
+
+        if (source === current.source) {
+          setStatus("Изменений нет.");
+          return;
+        }
+
         const parsed = parsePoem(source);
+        setStatus("Сохранение…");
 
         const result = await api(contentsPath(current.path), {
           method: "PUT",
