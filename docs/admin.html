@@ -39,8 +39,8 @@
       <label>Дата или год <input id="date" placeholder="2025 или 2025-10-01"></label>
       <label>Теги через запятую <input id="tags"></label>
       <label>Текст <textarea id="text" rows="18"></textarea></label>
-      <label>Место изменения <input id="edit-place" maxlength="100" required></label>
-      <label>Устройство <input id="edit-device" maxlength="100" required></label>
+      <label>Место изменения <input id="edit-place" maxlength="100"></label>
+      <label>Устройство <input id="edit-device" maxlength="100"></label>
       <p id="last-edit" role="status"></p>
       <button id="save">Сохранить в GitHub</button>
     </form>
@@ -312,14 +312,25 @@
       };
 
       for (const name of fieldNames) $(name).value = values[name];
+
       current = { path, ...file, parsed, values };
+      $("edit-place").value = "";
+      $("edit-device").value =
+        navigator.userAgentData?.platform || navigator.platform || "";
       $("editor").hidden = false;
       $("last-edit").textContent = "Загрузка сведений о последней правке…";
 
       try {
         const query = new URLSearchParams({ path, sha: branch, per_page: "1" });
         const [latest] = await api(`${repository}/commits?${query}`);
-        showLastEdit(latest?.commit);
+        const commit = latest?.commit;
+        showLastEdit(commit);
+
+        const placeLine = (commit?.message || "").split(/\r?\n/)
+          .find(line => line.startsWith("Место: "));
+        if (placeLine) {
+          $("edit-place").value = placeLine.slice("Место: ".length);
+        }
       } catch {
         $("last-edit").textContent = "Не удалось загрузить сведения о последней правке.";
       }
@@ -430,10 +441,6 @@
 
       const place = $("edit-place").value.trim();
       const device = $("edit-device").value.trim();
-      if (!place || !device) {
-        setStatus("Укажите место и устройство.");
-        return;
-      }
 
       setBusy(true);
       setStatus("Сохранение…");
@@ -448,10 +455,9 @@
             sha: current.sha,
             message: [
               `Обновить стихотворение ${current.path.split("/").pop()}`,
-              "",
-              `Место: ${place}`,
-              `Устройство: ${device}`
-            ].join("\n"),
+              place && `Место: ${place}`,
+              device && `Устройство: ${device}`
+            ].filter(Boolean).join("\n"),
             content: toBase64(source)
           })
         });
