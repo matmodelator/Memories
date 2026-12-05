@@ -29,6 +29,7 @@
 
   <section id="workspace" hidden>
     <button id="logout" type="button">Выйти</button>
+
     <label>Стихотворение
       <select id="poems"></select>
     </label>
@@ -38,6 +39,9 @@
       <label>Дата или год <input id="date" placeholder="2025 или 2025-10-01"></label>
       <label>Теги через запятую <input id="tags"></label>
       <label>Текст <textarea id="text" rows="18"></textarea></label>
+      <label>Место изменения <input id="edit-place" maxlength="100" required></label>
+      <label>Устройство <input id="edit-device" maxlength="100" required></label>
+      <p id="last-edit" role="status"></p>
       <button id="save">Сохранить в GitHub</button>
     </form>
   </section>
@@ -49,7 +53,7 @@
 
     const repository = "/repos/matmodelator/Memories";
     const apiBase = "https://api.github.com";
-    // Если GitHub Pages публикуется из другой ветки, укажите её здесь.
+    // Укажите ветку публикации, если она отличается от основной.
     const pagesBranch = "";
     const sessionKey = "memories.admin.token";
     const requestedFile = new URLSearchParams(location.search).get("file");
@@ -99,9 +103,11 @@
 
     async function readFile(path) {
       const file = await api(`${contentsPath(path)}?ref=${encodeURIComponent(branch)}`);
+
       if (file.type !== "file" || file.encoding !== "base64") {
         throw new Error("GitHub не вернул содержимое HTML-файла.");
       }
+
       const bytes = Uint8Array.from(atob(file.content), char => char.charCodeAt(0));
       return {
         sha: file.sha,
@@ -116,7 +122,6 @@
       return btoa(binary);
     }
 
-    // Работаем с текстом HTML. Скрипты стихотворения не выполняются.
     function parsePoem(source) {
       const starts = [...source.matchAll(/\bwindow\.poem\s*=\s*\{/g)];
       if (starts.length !== 1) {
@@ -124,11 +129,9 @@
       }
 
       const start = starts[0].index + starts[0][0].length;
-      let result;
       const fields = new Map();
       let offset = start;
 
-      // Значения показанного формата: строки, шаблонные строки и массивы строк JSON.
       const property = /[ \t\r\n]*([A-Za-z_$][\w$]*)[ \t]*:[ \t]*("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\[(?:\s|,|"(?:\\[\s\S]|[^"\\])*")*\])[ \t\r\n]*(,|(?=\}))/y;
       const end = /[ \t\r\n]*\}[ \t]*;/y;
 
@@ -137,7 +140,7 @@
         if (end.test(source)) break;
 
         property.lastIndex = offset;
-        result = property.exec(source);
+        const result = property.exec(source);
         if (!result || fields.has(result[1])) {
           throw new Error("Формат window.poem отличается от поддерживаемого.");
         }
@@ -156,7 +159,7 @@
       return { start, fields };
     }
 
-        function readValue(field, fallback = "") {
+    function readValue(field, fallback = "") {
       if (!field) return fallback;
 
       const literal = field.literal;
@@ -227,14 +230,12 @@
       return source;
     }
 
-
     async function listPoems() {
       const { source } = await readFile("docs/poems.html");
       const catalog = new DOMParser().parseFromString(source, "text/html");
       const base = new URL("https://matmodelator.github.io/Memories/poems.html");
       const paths = new Map();
 
-      // Ссылки меню ведут на страницы в корне. Здесь нужны HTML в подпапках.
       for (const link of catalog.querySelectorAll("a[href]")) {
         let url;
         try {
@@ -250,7 +251,9 @@
         if (!paths.has(path)) paths.set(path, link.textContent.trim() || path);
       }
 
-      if (!paths.size) throw new Error("В docs/poems.html не найдены ссылки на HTML стихотворений.");
+      if (!paths.size) {
+        throw new Error("В docs/poems.html не найдены ссылки на HTML стихотворений.");
+      }
 
       const select = $("poems");
       select.replaceChildren(new Option("Выберите стихотворение", ""));
@@ -273,6 +276,25 @@
       return current && fieldNames.some(name => values[name] !== current.values[name]);
     }
 
+    function showLastEdit(commit) {
+      const timestamp = commit?.committer?.date;
+      if (!timestamp) {
+        $("last-edit").textContent = "Сведений о последней правке пока нет.";
+        return;
+      }
+
+      const date = new Intl.DateTimeFormat("ru-RU", {
+        dateStyle: "short",
+        timeStyle: "short"
+      }).format(new Date(timestamp));
+
+      const details = (commit.message || "").split(/\r?\n/)
+        .filter(line => line.startsWith("Место: ") || line.startsWith("Устройство: "));
+
+      $("last-edit").textContent =
+        ["Последняя правка — " + date, ...details].join(" · ");
+    }
+
     async function openPoem(path) {
       current = null;
       $("editor").hidden = true;
@@ -292,6 +314,15 @@
       for (const name of fieldNames) $(name).value = values[name];
       current = { path, ...file, parsed, values };
       $("editor").hidden = false;
+      $("last-edit").textContent = "Загрузка сведений о последней правке…";
+
+      try {
+        const query = new URLSearchParams({ path, sha: branch, per_page: "1" });
+        const [latest] = await api(`${repository}/commits?${query}`);
+        showLastEdit(latest?.commit);
+      } catch {
+        $("last-edit").textContent = "Не удалось загрузить сведения о последней правке.";
+      }
     }
 
     function signOut() {
@@ -397,6 +428,13 @@
         return;
       }
 
+      const place = $("edit-place").value.trim();
+      const device = $("edit-device").value.trim();
+      if (!place || !device) {
+        setStatus("Укажите место и устройство.");
+        return;
+      }
+
       setBusy(true);
       setStatus("Сохранение…");
 
@@ -408,13 +446,19 @@
           body: JSON.stringify({
             branch,
             sha: current.sha,
-            message: `Обновить стихотворение ${current.path.split("/").pop()}`,
+            message: [
+              `Обновить стихотворение ${current.path.split("/").pop()}`,
+              "",
+              `Место: ${place}`,
+              `Устройство: ${device}`
+            ].join("\n"),
             content: toBase64(source)
           })
         });
 
         current = { ...current, source, parsed, sha: result.content.sha, values };
         for (const name of fieldNames) $(name).value = values[name];
+        showLastEdit(result.commit);
         setStatus(`Сохранено в GitHub. Коммит ${result.commit.sha.slice(0, 7)}.`);
       } catch (error) {
         if (error.status === 409) {
