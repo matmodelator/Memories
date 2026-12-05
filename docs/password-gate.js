@@ -1,39 +1,45 @@
 document.addEventListener("DOMContentLoaded", function () {
- 
-  // const correctPassword = "rose1984";
+  const passwords = {
+    hidden: "hidden123",
+    secret: "secret123",
+    privat: "privat123"
+  };
 
-  // Типы запароленных текстов
-const passwords = {
-  hidden: "hidden123",
-  secret: "secret123",
-  privat: "privat123"
-};
-const pageType = document.body.dataset.access;
-const correctPassword = passwords[pageType];
- //
-  
+  const pageType = document.body.dataset.access;
+  const correctPassword = passwords[pageType];
+
   const gate = document.createElement("div");
+
   gate.innerHTML = `
     <div id="password-gate-box">
       <div id="password-gate-title">Введите пароль</div>
+
       <form id="password-form" autocomplete="off">
-        <input
-          type="password"
-          id="page-password"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-        >
+        <div id="password-field">
+          <input
+            type="password"
+            id="page-password"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          >
+          <button
+            type="button"
+            id="password-eye"
+            title="Показать пароль"
+          >👁</button>
+        </div>
+
         <button type="submit" id="password-btn">Открыть</button>
       </form>
+
       <div id="password-error"></div>
     </div>
   `;
 
   gate.style.position = "fixed";
   gate.style.inset = "0";
-  gate.style.background = "rgba(0,0,0,0.78)";
   gate.style.background = "rgba(0,0,0,0.35)";
   gate.style.backdropFilter = "blur(8px)";
   gate.style.webkitBackdropFilter = "blur(8px)";
@@ -43,35 +49,15 @@ const correctPassword = passwords[pageType];
   gate.style.zIndex = "999999";
 
   document.body.appendChild(gate);
-  
-  const box = document.getElementById("password-gate-box");
 
-/* Возврат назад без пароля 
-  gate.addEventListener("click", function(e){
-
-  if (!box.contains(e.target)) {
-    history.back();
-  }
-
-});*/
-
-box.addEventListener("click", function(e) {
-  e.stopPropagation();
-});
-
-gate.addEventListener("click", function(e) {
-  if (e.target === gate) {
-    history.back();
-  }
-});
- 
-//
-  
-  const form = document.getElementById("password-form");
-  const input = document.getElementById("page-password");
-  const button = document.getElementById("password-btn");
-  const error = document.getElementById("password-error");
-  const title = document.getElementById("password-gate-title");
+  const box = gate.querySelector("#password-gate-box");
+  const title = gate.querySelector("#password-gate-title");
+  const form = gate.querySelector("#password-form");
+  const field = gate.querySelector("#password-field");
+  const input = gate.querySelector("#page-password");
+  const eye = gate.querySelector("#password-eye");
+  const button = gate.querySelector("#password-btn");
+  const error = gate.querySelector("#password-error");
 
   box.style.width = "320px";
   box.style.maxWidth = "calc(100vw - 32px)";
@@ -86,15 +72,30 @@ gate.addEventListener("click", function(e) {
   title.style.fontSize = "20px";
   title.style.color = "#fff";
 
+  field.style.position = "relative";
+  field.style.marginBottom = "12px";
+
+  input.style.display = "block";
   input.style.width = "100%";
   input.style.boxSizing = "border-box";
-  input.style.padding = "10px 12px";
-  input.style.marginBottom = "12px";
+  input.style.padding = "10px 48px 10px 12px";
   input.style.borderRadius = "10px";
   input.style.border = "1px solid rgba(255,255,255,0.2)";
   input.style.background = "rgba(255,255,255,0.08)";
   input.style.color = "#fff";
   input.style.fontSize = "16px";
+
+  eye.style.position = "absolute";
+  eye.style.top = "0";
+  eye.style.right = "0";
+  eye.style.height = "100%";
+  eye.style.width = "44px";
+  eye.style.padding = "0";
+  eye.style.border = "0";
+  eye.style.background = "transparent";
+  eye.style.color = "#fff";
+  eye.style.fontSize = "19px";
+  eye.style.cursor = "pointer";
 
   button.style.padding = "10px 18px";
   button.style.border = "0";
@@ -107,43 +108,29 @@ gate.addEventListener("click", function(e) {
   error.style.color = "#ff8a8a";
   error.style.fontSize = "14px";
 
- 
-  // Блокировка кликов мимо окна
-/*  function stopAll(e) {
-    e.stopPropagation();
-  }
+  box.addEventListener("click", function (event) {
+    event.stopPropagation();
+  });
 
-  gate.addEventListener("click", stopAll, true);
-  gate.addEventListener("mousedown", stopAll, true);
-  gate.addEventListener("touchstart", stopAll, true);
-  gate.addEventListener("pointerdown", stopAll, true);
-*/
- 
-  function unlock() {
-    gate.remove();
-  }
+  gate.addEventListener("click", function (event) {
+    if (event.target === gate) {
+      history.back();
+    }
+  });
 
-  function checkPassword(e) {
-    e.preventDefault();
+  eye.addEventListener("click", function () {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    eye.title = show ? "Скрыть пароль" : "Показать пароль";
+  });
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
 
     if (input.value === correctPassword) {
-      unlock();
-    } 
-    
-   /* else {
-      error.textContent = "Неверный пароль";
-      input.value = "";
-      input.focus();
-    } */
-
-// Переход на 404
-    else {
-  window.location.href = "/Memories/404.html";
-}
-    
-  }
-
-  form.addEventListener("submit", checkPassword);
-
-
+      gate.remove();
+    } else {
+      window.location.href = "/Memories/404.html";
+    }
+  });
 });
